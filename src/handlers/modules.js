@@ -1,4 +1,5 @@
 const ERROR_CODES = require('../exceptions/error-codes')
+const { deriveModuleKey, memzero } = require('../utils/crypto')
 const logger = require('../utils/logger')
 const { safeStringify } = require('../utils/safe-stringify')
 const {
@@ -31,8 +32,11 @@ function createModuleRuntime (rpc, context) {
 
   const getManagers = () => context.moduleManagers || {}
 
-  // Construct one module. The factory must consume `seed` synchronously so the
-  // caller can zero it right after; readiness is then awaited by callModule.
+  // Construct one module. The module never receives the seed: a manager that
+  // declares a key salt gets the key derived from the seed for that salt, any
+  // other gets no key. The key is zeroed when the construction ends (when the
+  // factory returns or throws, or when the promise it returned settles);
+  // readiness is then awaited by callModule.
   function construct (name, moduleConfig, seed) {
     const mgr = getManagers()[name]
     if (!mgr || typeof mgr.createModule !== 'function') {
@@ -62,35 +66,41 @@ function createModuleRuntime (rpc, context) {
       return instance
     }
 
+    const key = seed && mgr.keySalt ? deriveModuleKey(seed, mgr.keySalt) : null
+
     let result
     try {
       result = mgr.createModule({
-        seed: seed ?? null,
+        key,
         config: moduleConfig ?? {},
         capabilities: context.capabilities || {},
         emit
       })
     } catch (err) {
+      memzero(key)
       entry.error = err
       emit('error', toErrorPayload(err))
       throw err
     }
 
     if (result && typeof result.then === 'function') {
-      entry.ready = result.then(wire).catch((err) => {
+      // Zeroed only once the promise settles: a factory that read the key
+      // after its first await would otherwise derive from zeros, silently.
+      entry.ready = Promise.resolve(result).finally(() => memzero(key)).then(wire).catch((err) => {
         entry.error = err
         logger.error(`Module construction failed: ${name}: ${err && err.message}`)
         emit('error', toErrorPayload(err))
         throw err
       })
     } else {
+      memzero(key)
       entry.ready = Promise.resolve(wire(result))
     }
     return entry.ready
   }
 
-  // Construct all configured modules. The seed is safe to zero once this returns
-  // (each factory consumed it synchronously); returns readiness promises.
+  // Construct all configured modules. The seed is only read here, to derive
+  // the module keys, and no reference to it is kept; returns readiness promises.
   function constructFromConfig (modulesConfig, seed) {
     const pendings = []
     for (const [name, moduleConfig] of Object.entries(modulesConfig || {})) {

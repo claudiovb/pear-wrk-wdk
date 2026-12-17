@@ -372,14 +372,18 @@ describe('RPC Handlers', () => {
       )
     })
 
-    test('constructs configured modules with the seed at init and does NOT retain it', async () => {
-      const { mnemonicToSeedSync } = require('@scure/bip39')
-      // The factory consumes the seed synchronously during construction, so it
-      // copies it here; the worklet then zeroes the original.
-      let capturedSeed = null
+    test('constructs configured modules at init with their key, never the seed, and does NOT retain the seed', async () => {
+      // HMAC-SHA256 with the key salt as the key and the seed of the mnemonic below as the message.
+      const EXPECTED_ADDRESS_BOOK_KEY = 'fffa66c3dcbaac41ffb5a8b1eadc179e381ac9bb67f1f37ab6c67ee593c07f4a'
+      // The worklet zeroes the key when the construction ends, so the factories copy what they got.
+      const received = {}
       context.moduleManagers = {
         addressBook: {
-          createModule: (ctx) => { capturedSeed = Buffer.from(ctx.seed); return {} }
+          keySalt: 'wdk-addressbook-v1',
+          createModule: (ctx) => { received.addressBook = { key: ctx.key.toString('hex'), hasSeed: 'seed' in ctx }; return {} }
+        },
+        relay: {
+          createModule: (ctx) => { received.relay = { key: ctx.key, hasSeed: 'seed' in ctx }; return {} }
         }
       }
       registerRpcHandlers(mockRpc, context)
@@ -390,7 +394,7 @@ describe('RPC Handlers', () => {
         networks: {
           ethereum: { blockchain: 'ethereum', config: { rpcUrl: 'https://eth.example.com' } }
         },
-        modules: { addressBook: { namespace: 'tether-wallet' } }
+        modules: { addressBook: { namespace: 'tether-wallet' }, relay: {} }
       }
 
       await mockRpc.handlers.initializeWDK({
@@ -399,12 +403,10 @@ describe('RPC Handlers', () => {
         encryptedSeed: seedData.encryptedSeedBuffer
       })
 
-      assert.ok(capturedSeed, 'module was constructed with a seed')
-      assert.strictEqual(capturedSeed.length, 64, 'module received the 64-byte BIP39 seed')
-      assert.ok(
-        capturedSeed.equals(Buffer.from(mnemonicToSeedSync(mnemonic))),
-        'seed handed to the factory equals mnemonicToSeedSync(mnemonic)'
-      )
+      assert.deepStrictEqual(received, {
+        addressBook: { key: EXPECTED_ADDRESS_BOOK_KEY, hasSeed: false },
+        relay: { key: null, hasSeed: false }
+      })
       assert.strictEqual(context.seed, undefined, 'raw seed is NOT retained on the context')
     })
 

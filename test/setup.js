@@ -13,6 +13,7 @@ if (typeof require !== 'undefined') {
     randomBytes: (size) => nodeCrypto.randomBytes(size),
     createCipheriv: (algorithm, key, iv) => nodeCrypto.createCipheriv(algorithm, key, iv),
     createDecipheriv: (algorithm, key, iv) => nodeCrypto.createDecipheriv(algorithm, key, iv),
+    createHmac: (algorithm, key) => nodeCrypto.createHmac(algorithm, key),
     createCipherGCM: (algorithm, key, iv) => {
       // For GCM mode, Node's crypto uses createCipheriv with 'aes-256-gcm'
       const cipher = nodeCrypto.createCipheriv(algorithm, key, iv)

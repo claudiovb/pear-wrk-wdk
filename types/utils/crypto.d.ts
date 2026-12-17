@@ -52,3 +52,14 @@ export function encryptSecrets(seed: Uint8Array | Buffer, entropy: Uint8Array | 
     encryptedSeedBuffer: Buffer;
     encryptedEntropyBuffer: Buffer;
 };
+
+/**
+ * Derive the key of a bundled module from the seed: the extract step of
+ * HKDF-SHA256 (RFC 5869), which is HMAC-SHA256 with the salt as its key and
+ * the seed as its message.
+ * @param seed - The wallet seed. Not zeroed — caller owns it.
+ * @param salt - The key salt of the module.
+ * @returns The 32-byte key of the module. Caller is responsible for zeroing
+ *   it once no longer needed.
+ */
+export function deriveModuleKey(seed: Uint8Array | Buffer, salt: string): Buffer;

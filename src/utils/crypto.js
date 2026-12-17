@@ -178,10 +178,30 @@ const encryptSecrets = (seed, entropy) => {
   }
 }
 
+/** The hash of the HKDF that a module key is the first step of. */
+const MODULE_KEY_DIGEST = 'sha256'
+
+/**
+ * Derive the key of a bundled module from the seed: the extract step of
+ * HKDF-SHA256 (RFC 5869), which is HMAC-SHA256 with the salt as its key and
+ * the seed as its message. A module that runs the expand step on this key
+ * gets what HKDF-SHA256 over the seed gives for the same salt, without ever
+ * holding the seed.
+ * @param {Uint8Array | Buffer} seed - The wallet seed. Not zeroed — caller
+ *   owns it.
+ * @param {string} salt - The key salt of the module.
+ * @returns {Buffer} The 32-byte key of the module. Caller is responsible for
+ *   zeroing it once no longer needed.
+ */
+const deriveModuleKey = (seed, salt) => {
+  return crypto.createHmac(MODULE_KEY_DIGEST, salt).update(seed).digest()
+}
+
 module.exports = {
   memzero,
   encrypt,
   decrypt,
   generateEntropy,
-  encryptSecrets
+  encryptSecrets,
+  deriveModuleKey
 }

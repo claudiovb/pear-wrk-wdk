@@ -439,7 +439,7 @@ describe('JSON-RPC Transport', () => {
       registerJsonRpcHandlers(ipc, context)
     })
 
-    async function initializeModules () {
+    async function initializeModules (modules = { fake: { namespace: 'jsonrpc-test' } }) {
       const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
       ipc.emit('data', frameMessage({ jsonrpc: '2.0', id: 1, method: 'getSeedAndEntropyFromMnemonic', params: { mnemonic } }))
       await waitForResponse(ipc, 1)
@@ -449,9 +449,7 @@ describe('JSON-RPC Transport', () => {
         networks: {
           ethereum: { blockchain: 'ethereum', config: {} }
         },
-        modules: {
-          fake: { namespace: 'jsonrpc-test' }
-        }
+        modules
       }
       ipc.emit('data', frameMessage({
         jsonrpc: '2.0',
@@ -466,6 +464,27 @@ describe('JSON-RPC Transport', () => {
       await waitForResponse(ipc, 2)
       assert.strictEqual(ipc.getLastResponse().result.status, 'initialized')
     }
+
+    test('initializeWDK constructs a module with its key, never the seed', async () => {
+      // HMAC-SHA256 with the key salt as the key and the seed of the mnemonic as the message.
+      const EXPECTED_KEY = 'fffa66c3dcbaac41ffb5a8b1eadc179e381ac9bb67f1f37ab6c67ee593c07f4a'
+      // The worklet zeroes the key when the construction ends, so the factories copy what they got.
+      const received = {}
+      context.moduleManagers.keyed = {
+        keySalt: 'wdk-addressbook-v1',
+        createModule: (ctx) => { received.keyed = { key: ctx.key.toString('hex'), hasSeed: 'seed' in ctx }; return {} }
+      }
+      context.moduleManagers.plain = {
+        createModule: (ctx) => { received.plain = { key: ctx.key, hasSeed: 'seed' in ctx }; return {} }
+      }
+
+      await initializeModules({ keyed: {}, plain: {} })
+
+      assert.deepStrictEqual(received, {
+        keyed: { key: EXPECTED_KEY, hasSeed: false },
+        plain: { key: null, hasSeed: false }
+      })
+    })
 
     test('callModule returns the module result and sends moduleEvent as a JSON-RPC notification', async () => {
       await initializeModules()
