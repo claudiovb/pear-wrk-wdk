@@ -29,7 +29,9 @@ Treated as sensitive throughout this codebase:
   secrets and, unlike the fields above, can't be redacted by name; treat
   them as sensitive by default
 - the **worklet config** — commonly carries provider API keys
-- the **seed handed to generic module factories** at construction time
+- the **key derived for a bundled module** that declares a key salt (the
+  seed itself is never handed to a module — see "Modules and key material"
+  below)
 
 ## The core rule: allocator owns cleanup
 
@@ -48,6 +50,7 @@ the happy one.
 | `encrypt(data, key)` | `iv`, `encrypted`, `authTag`; the internal copy of `data` *if* one had to be made (`Uint8Array` input) | `key` (may be reused across calls); a `Buffer` `data` passed in directly; the returned `result` |
 | `decrypt(encryptedBuffer, key)` | the internal `decipher.update()`/`.final()` intermediates | `encryptedBuffer`, `key`, and the returned plaintext — all caller-owned |
 | `encryptSecrets(seed, entropy)` | the internal `Buffer` copy of `seed`/`entropy` *if* one had to be made; also `encryptionKeyBuffer` and the first `encryptedSeedBuffer`, if the second internal `encrypt()` call fails | a `Buffer` `seed`/`entropy` passed in directly; the three returned values, on success |
+| `deriveModuleKey(seed, salt)` | nothing | `seed` (caller-owned); the returned key |
 
 Each function's JSDoc states these contracts explicitly, and every listed
 cleanup runs inside a `try`/`finally` — never conditional on the happy path.
@@ -104,6 +107,35 @@ zeroed once the instance is truly discarded:
 - on a **full** dispose (a targeted per-blockchain dispose leaves the
   wallet, and the seed, running on purpose)
 - on re-init, when an existing `WDK` instance is replaced
+
+## Modules and key material
+
+A bundled module (`context.moduleManagers`) never receives the seed. A
+module that needs key material declares a `keySalt` on its manager (the
+`keySalt` of the module in the `modules` config of
+`@tetherto/wdk-worklet-bundler`). `initializeWDK` then derives one key
+for it, `HMAC-SHA256(keySalt, seed)`, and passes it to the module's
+factory as `key`. A module that declares no salt gets `key: null`.
+
+- **What the key is.** The extract step of HKDF-SHA256 (RFC 5869), 32
+  bytes. The module runs the expand step on it, with its own `info`
+  labels, to get the keys it uses. The key does not reveal the seed, so a
+  module cannot derive wallet keys from it, and two salts give unrelated
+  keys.
+- **Who chooses the salt.** The app, in its build config. A module cannot
+  choose or change it at run time. Two modules with the same salt would
+  get the same key, so the bundler refuses a config that repeats one. A
+  module documents its salt: changing it changes every key the module
+  derives.
+- **Lifetime.** `src/handlers/modules.js` allocates the key and zeroes it
+  when the construction ends: when the factory returns or throws, or, for
+  a factory that returns a promise, when that promise settles. A module
+  derives what it needs before that and does not keep the buffer. What
+  it derives is its own to clean up.
+- **What this is not.** Modules run in the same JavaScript context as
+  `WDK` and the handlers. Not handing them the seed limits what a
+  well-behaved module holds. It does not isolate the seed from a hostile
+  one: only bundle modules you trust.
 
 ## No caching, anywhere, ever
 

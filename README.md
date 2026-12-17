@@ -335,6 +335,11 @@ The methods below are those of the `HRPC` and `BareRPC` classes. Each takes one 
     *   `args`: Arguments for the method (JSON-stringified). An array is passed as the positional arguments, any other value as the single argument.
     *   `context.allowedModuleMethods` restricts the methods of a module, as `allowedMethods` does for `callMethod`. A worklet with no modules answers with `BAD_REQUEST`.
 *   **`onModuleEvent(handler)`**: Registers the handler of the events the modules emit. It receives `{ module, event, payload }`, with `payload` as JSON.
+*   **Key material of a module**: a module never receives the wallet seed. Each entry of `context.moduleManagers` is `{ events, keySalt, createModule }`, and `initializeWDK` calls `createModule({ key, config, capabilities, emit })`.
+    *   With a `keySalt`, `key` is a 32-byte Buffer: HMAC-SHA256 with the salt as the key and the seed as the message, which is the extract step of HKDF-SHA256. The module runs the expand step on it to get its own keys.
+    *   Without a `keySalt`, `key` is `null`.
+    *   The key is zeroed when the construction ends: when `createModule` returns or throws, or when the promise it returned settles. Derive what the module needs before that.
+    *   `@tetherto/wdk-worklet-bundler` writes `keySalt` from the `modules` config. See [SECURITY.md](./SECURITY.md) for what this does and does not protect.
 
 ### Dynamic Registration
 *   **`registerWallet({ config })`**: Add support for a new blockchain network at runtime.

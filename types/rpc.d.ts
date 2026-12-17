@@ -129,11 +129,18 @@ export interface NetworkAllowedMethods extends ProtocolAllowedMethods {
 export interface WdkModuleManager {
   // Events forwarded host-ward as moduleEvent (e.g. ['update'])
   events?: string[];
+  // Declares that the module needs key material, and which: its key is
+  // HMAC-SHA256 with this salt as the HMAC key and the seed as the message (the
+  // extract step of HKDF-SHA256). A module without a salt gets no key.
+  keySalt?: string;
   // Constructs the module instance from the module context object. A module that
   // needs storage builds it from `config` (e.g. config.storagePath) and tears it
-  // down in its own close(). The factory must consume `seed` synchronously.
+  // down in its own close(). `key` is the 32-byte key of the module, or null when
+  // it declares no `keySalt`; the seed itself is never passed. The key is zeroed
+  // when the construction ends (the factory returns or throws, or the promise it
+  // returned settles), so the module derives what it needs from it before that.
   createModule: (ctx: {
-    seed: any;
+    key: Buffer | null;
     config: any;
     capabilities: Record<string, any>;
     emit: (event: string, payload?: any) => void;

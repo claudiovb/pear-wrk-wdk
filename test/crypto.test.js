@@ -17,7 +17,8 @@ const {
   encrypt,
   decrypt,
   generateEntropy,
-  encryptSecrets
+  encryptSecrets,
+  deriveModuleKey
 } = require('../src/utils/crypto')
 
 // generateEncryptionKey was removed (dead code, no callers) — tests below
@@ -208,6 +209,46 @@ describe('crypto utils', () => {
 
       assert.deepStrictEqual(seed, originalSeed)
       assert.deepStrictEqual(entropy, originalEntropy)
+    })
+  })
+
+  describe('deriveModuleKey', () => {
+    const SEED = Buffer.alloc(64, 0xab)
+
+    test('should return the key of the salt', () => {
+      const EXPECTED_KEY = '0ce264ab6f87613974139fc2d7ea0406c56ec14327e10e8736699b3842a67407'
+
+      const key = deriveModuleKey(SEED, 'wdk-addressbook-v1')
+
+      assert.strictEqual(key.toString('hex'), EXPECTED_KEY)
+    })
+
+    test('should return a different key for a different salt', () => {
+      const EXPECTED_KEY = '175a04a61db1bdd16bf881b5bd441e5cde796a204fb93598ac4b964623ee6bf4'
+
+      const key = deriveModuleKey(SEED, 'other-module-v1')
+
+      assert.strictEqual(key.toString('hex'), EXPECTED_KEY)
+    })
+
+    test('should return a key that expands to what HKDF-SHA256 over the seed gives for the same salt', () => {
+      const INFO = 'tether-wallet:autobase-encryption'
+      // hkdfSync('sha256', SEED, 'wdk-addressbook-v1', INFO, 32) of node:crypto
+      const EXPECTED_HKDF_OUTPUT = '60137fc346210f1b154d48bee2ecbd9f09dff1c2a707d88631ac8da6b7974e08'
+
+      const key = deriveModuleKey(SEED, 'wdk-addressbook-v1')
+
+      // The expand step of HKDF for one block: HMAC(key, info || 0x01).
+      const expanded = require('crypto').createHmac('sha256', key).update(INFO).update(Buffer.from([1])).digest('hex')
+      assert.strictEqual(expanded, EXPECTED_HKDF_OUTPUT)
+    })
+
+    test('should not zero the seed', () => {
+      const seed = Buffer.from(SEED)
+
+      deriveModuleKey(seed, 'wdk-addressbook-v1')
+
+      assert.deepStrictEqual(seed, SEED)
     })
   })
 })

@@ -76,8 +76,99 @@ describe('module runtime (generic)', () => {
     const entry = context.moduleInstances.get('fake')
     assert.ok(entry.instance instanceof FakeModule)
     assert.deepStrictEqual(entry.instance.ctx.config, { foo: 1 }, 'config forwarded to factory')
-    assert.strictEqual(entry.instance.ctx.seed, SEED, 'seed forwarded to factory (no store)')
+    assert.strictEqual(entry.instance.ctx.key, null, 'no key for a module that declares no key salt')
+    assert.strictEqual('seed' in entry.instance.ctx, false, 'the seed is not passed to the factory')
     assert.strictEqual(entry.instance.ctx.store, undefined, 'runtime does not build/pass a store')
+  })
+
+  describe('module key', () => {
+    const KEY_SALT = 'wdk-addressbook-v1'
+    // HMAC-SHA256 with KEY_SALT as the key and SEED as the message.
+    const EXPECTED_KEY = '0ce264ab6f87613974139fc2d7ea0406c56ec14327e10e8736699b3842a67407'
+    const ZEROED_KEY = '00'.repeat(32)
+
+    function makeKeyedRuntime (createModule, keySalt = KEY_SALT) {
+      return makeRuntime({ moduleManagers: { keyed: { keySalt, createModule } } })
+    }
+
+    test('should pass the key derived from the seed to a module that declares a key salt', async () => {
+      let received
+      const { rt } = makeKeyedRuntime((ctx) => { received = { key: ctx.key.toString('hex'), hasSeed: 'seed' in ctx }; return {} })
+
+      await rt.construct('keyed', {}, SEED)
+
+      assert.deepStrictEqual(received, { key: EXPECTED_KEY, hasSeed: false })
+    })
+
+    test('should pass a different key for a different key salt', async () => {
+      const EXPECTED_OTHER_KEY = '175a04a61db1bdd16bf881b5bd441e5cde796a204fb93598ac4b964623ee6bf4'
+      let received
+      const { rt } = makeKeyedRuntime((ctx) => { received = ctx.key.toString('hex'); return {} }, 'other-module-v1')
+
+      await rt.construct('keyed', {}, SEED)
+
+      assert.strictEqual(received, EXPECTED_OTHER_KEY)
+    })
+
+    test('should pass no key when there is no seed', async () => {
+      let received
+      const { rt } = makeKeyedRuntime((ctx) => { received = ctx.key; return {} })
+
+      await rt.construct('keyed', {}, null)
+
+      assert.strictEqual(received, null)
+    })
+
+    test('should zero the key when the factory returns', async () => {
+      let key
+      const { rt } = makeKeyedRuntime((ctx) => { key = ctx.key; return {} })
+
+      await rt.construct('keyed', {}, SEED)
+
+      assert.strictEqual(key.toString('hex'), ZEROED_KEY)
+    })
+
+    test('should keep the key until the promise of an async factory settles, then zero it', async () => {
+      let key, keyAfterAwait
+      const { rt } = makeKeyedRuntime(async (ctx) => {
+        key = ctx.key
+        await new Promise((resolve) => setImmediate(resolve))
+        keyAfterAwait = ctx.key.toString('hex')
+        return {}
+      })
+
+      await rt.construct('keyed', {}, SEED)
+
+      assert.strictEqual(keyAfterAwait, EXPECTED_KEY)
+      assert.strictEqual(key.toString('hex'), ZEROED_KEY)
+    })
+
+    test('should zero the key when the factory throws', () => {
+      let key
+      const { rt } = makeKeyedRuntime((ctx) => { key = ctx.key; throw new Error('construction failed') })
+
+      assert.throws(() => rt.construct('keyed', {}, SEED), /construction failed/)
+
+      assert.strictEqual(key.toString('hex'), ZEROED_KEY)
+    })
+
+    test('should zero the key when the promise of the factory rejects', async () => {
+      let key
+      const { rt } = makeKeyedRuntime(async (ctx) => { key = ctx.key; throw new Error('construction failed') })
+
+      await assert.rejects(() => rt.construct('keyed', {}, SEED), /construction failed/)
+
+      assert.strictEqual(key.toString('hex'), ZEROED_KEY)
+    })
+
+    test('should not change the seed', async () => {
+      const seed = Buffer.from(SEED)
+      const { rt } = makeKeyedRuntime(() => ({}))
+
+      await rt.construct('keyed', {}, seed)
+
+      assert.deepStrictEqual(seed, SEED)
+    })
   })
 
   test('callModule dispatches CRUD and normalizes Buffer returns to hex', async () => {
@@ -109,7 +200,7 @@ describe('module runtime (generic)', () => {
   })
 
   test('seedless modules construct without a seed', async () => {
-    // The FakeModule ignores `seed`, so it must construct even when none exists.
+    // The FakeModule uses no key, so it must construct even when no seed exists.
     const { rt, context } = makeRuntime()
     await rt.construct('fake', {}, null)
     assert.ok(context.moduleInstances.get('fake').instance instanceof FakeModule)

@@ -140,8 +140,8 @@ async function initializeWdkHandler (init, context) {
         )
       }
 
-      // Construct seed-bound modules before WDK takes the buffer; factories consume
-      // the seed synchronously — the same buffer the wallet uses, never copied or retained.
+      // Construct the modules before WDK takes the buffer. No module receives the
+      // seed: the runtime derives a key from it for each module that declares a key salt.
       if (workletConfig.modules && Object.keys(workletConfig.modules).length > 0) {
         if (context.moduleRuntime) {
           context.moduleRuntime.constructFromConfig(workletConfig.modules, decryptedSeedBuffer)
